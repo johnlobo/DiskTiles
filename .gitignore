@@ -1,0 +1,8 @@
+# Copias de seguridad
+*.bak
+*.bak-*
+*.orig
+
+# Binarios compilados (se publican en Releases)
+*.exe
+*.pdb
