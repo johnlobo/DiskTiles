@@ -1,9 +1,8 @@
-// EspacioDisco - Analizador de espacio en disco para Windows
+// DiskTiles - Analizador de espacio en disco para Windows
 // Compilar con build.ps1 (usa el compilador de C# incluido en Windows / .NET Framework 4.x)
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -14,223 +13,6 @@ using System.Windows.Forms;
 
 namespace EspacioDisco
 {
-    // ------------------------------------------------------------------ Modelo
-
-    class DirNode
-    {
-        public string Path;
-        public string Name;
-        public long Size;
-        public long FileCount;
-        public bool Denied;          // sin permiso de lectura
-        public string Error;         // otro error al leer la carpeta (E/S, ruta demasiado larga…)
-        public DateTime Modified;
-        public DirNode Parent;
-        public List<DirNode> Children = new List<DirNode>();
-        public List<FileRec> Files = new List<FileRec>();   // ficheros directos de la carpeta
-        public TreeNode TreeNode;
-    }
-
-    class FileRec
-    {
-        public string Name;
-        public long Size;
-        public DateTime Modified;
-    }
-
-    class FileEntry
-    {
-        public string Path;
-        public long Size;
-        public DateTime Modified;
-    }
-
-    class ExtStat
-    {
-        public string Ext;
-        public long Size;
-        public long Count;
-    }
-
-    class ItemInfo
-    {
-        public string Path;      // null = no es un elemento del disco (p. ej. estadística de extensión)
-        public string Name;
-        public long Size;
-        public double Pct;
-        public bool IsDir;
-        public DirNode Dir;
-        public DateTime Modified;
-        public string Type = "";
-        public string Folder = "";
-        public long Count;
-        public int Icon = -1;
-    }
-
-    // ------------------------------------------------------------------ Escáner
-
-    class Scanner
-    {
-        // Ficheros de OneDrive "solo en la nube": no ocupan espacio real en disco
-        // (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)
-        public const FileAttributes CloudOnly = (FileAttributes)0x400000 | (FileAttributes)0x40000;
-        const int TopKeep = 500;
-
-        public volatile bool Cancel;
-        public long FilesScanned;
-        public long BytesScanned;
-        public volatile string CurrentPath = "";
-        public int DeniedCount;
-        public int ErrorCount;
-        public List<FileEntry> TopFiles = new List<FileEntry>();
-        public Dictionary<string, ExtStat> Exts = new Dictionary<string, ExtStat>(StringComparer.OrdinalIgnoreCase);
-        long topThreshold = 0;
-
-        public DirNode Scan(string root)
-        {
-            DirNode node = new DirNode();
-            node.Path = root;
-            node.Name = root;
-            ScanDir(node);
-            TrimTop();
-            return node;
-        }
-
-        void ScanDir(DirNode node)
-        {
-            if (Cancel) return;
-            CurrentPath = node.Path;
-            FileInfo[] files;
-            DirectoryInfo[] dirs;
-            try
-            {
-                DirectoryInfo di = new DirectoryInfo(node.Path);
-                files = di.GetFiles();
-                dirs = di.GetDirectories();
-            }
-            catch (UnauthorizedAccessException)
-            {
-                node.Denied = true;
-                DeniedCount++;
-                return;
-            }
-            catch (System.Security.SecurityException)
-            {
-                node.Denied = true;
-                DeniedCount++;
-                return;
-            }
-            catch (Exception ex)
-            {
-                // Rutas demasiado largas, errores de E/S, carpetas que desaparecen durante el análisis…
-                node.Error = ex.Message;
-                ErrorCount++;
-                return;
-            }
-
-            foreach (FileInfo f in files)
-            {
-                long len;
-                DateTime mod = DateTime.MinValue;
-                try { len = (f.Attributes & CloudOnly) != 0 ? 0 : f.Length; }
-                catch { continue; }
-                try { mod = f.LastWriteTime; } catch { }
-                FileRec rec = new FileRec();
-                rec.Name = f.Name;
-                rec.Size = len;
-                rec.Modified = mod;
-                node.Files.Add(rec);
-                node.Size += len;
-                node.FileCount++;
-                FilesScanned++;
-                BytesScanned += len;
-                AddExt(f.Extension, len);
-                ConsiderTop(f.FullName, len, mod);
-            }
-
-            foreach (DirectoryInfo d in dirs)
-            {
-                if (Cancel) break;
-                // Evita bucles con uniones/enlaces simbólicos
-                if ((d.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                DirNode child = new DirNode();
-                child.Path = d.FullName;
-                child.Name = d.Name;
-                child.Parent = node;
-                try { child.Modified = d.LastWriteTime; } catch { }
-                node.Children.Add(child);
-                ScanDir(child);
-                node.Size += child.Size;
-                node.FileCount += child.FileCount;
-            }
-            node.Children.Sort((a, b) => b.Size.CompareTo(a.Size));
-        }
-
-        void ConsiderTop(string path, long len, DateTime mod)
-        {
-            if (TopFiles.Count < TopKeep || len > topThreshold)
-            {
-                FileEntry e = new FileEntry();
-                e.Path = path;
-                e.Size = len;
-                e.Modified = mod;
-                TopFiles.Add(e);
-                if (TopFiles.Count >= TopKeep * 2) TrimTop();
-            }
-        }
-
-        // Rehace la lista de ficheros más grandes a partir del árbol (p. ej. después de borrar)
-        public void RebuildTop(DirNode root)
-        {
-            TopFiles.Clear();
-            topThreshold = 0;
-            Stack<DirNode> pending = new Stack<DirNode>();
-            pending.Push(root);
-            while (pending.Count > 0)
-            {
-                DirNode n = pending.Pop();
-                foreach (FileRec f in n.Files)
-                    if (TopFiles.Count < TopKeep || f.Size > topThreshold)
-                        ConsiderTop(System.IO.Path.Combine(n.Path, f.Name), f.Size, f.Modified);
-                foreach (DirNode c in n.Children) pending.Push(c);
-            }
-            TrimTop();
-        }
-
-        // Descuenta un fichero borrado de la estadística por extensión
-        public void RemoveExt(string fileName, long len)
-        {
-            string ext;
-            try { ext = System.IO.Path.GetExtension(fileName) ?? ""; } catch { return; }
-            ExtStat s;
-            if (!Exts.TryGetValue(ext, out s)) return;
-            s.Size -= len;
-            s.Count--;
-            if (s.Count <= 0) Exts.Remove(ext);
-        }
-
-        void AddExt(string ext, long len)
-        {
-            if (string.IsNullOrEmpty(ext)) ext = "";
-            ExtStat s;
-            if (!Exts.TryGetValue(ext, out s))
-            {
-                s = new ExtStat();
-                s.Ext = ext.ToLowerInvariant();
-                Exts[ext] = s;
-            }
-            s.Size += len;
-            s.Count++;
-        }
-
-        void TrimTop()
-        {
-            TopFiles.Sort((a, b) => b.Size.CompareTo(a.Size));
-            if (TopFiles.Count > TopKeep) TopFiles.RemoveRange(TopKeep, TopFiles.Count - TopKeep);
-            if (TopFiles.Count >= TopKeep) topThreshold = TopFiles[TopFiles.Count - 1].Size;
-        }
-    }
-
     // ------------------------------------------------------------------ Ordenación de listas
 
     class ItemComparer : System.Collections.IComparer
@@ -256,7 +38,7 @@ namespace EspacioDisco
         }
     }
 
-    // ------------------------------------------------------------------ Llamadas a Windows
+    // ------------------------------------------------------------------ Llamadas a Windows (iconos y DPI)
 
     static class Native
     {
@@ -270,28 +52,10 @@ namespace EspacioDisco
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
         }
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        public struct SHFILEOPSTRUCT
-        {
-            public IntPtr hwnd;
-            public uint wFunc;
-            [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
-            [MarshalAs(UnmanagedType.LPWStr)] public string pTo;
-            public ushort fFlags;
-            public int fAnyOperationsAborted;
-            public IntPtr hNameMappings;
-            [MarshalAs(UnmanagedType.LPWStr)] public string lpszProgressTitle;
-        }
-
         public const uint SHGFI_ICON = 0x100, SHGFI_SMALLICON = 0x1, SHGFI_USEFILEATTRIBUTES = 0x10, SHGFI_TYPENAME = 0x400;
-        public const uint FO_DELETE = 3;
-        public const ushort FOF_NOCONFIRMATION = 0x10, FOF_ALLOWUNDO = 0x40, FOF_WANTNUKEWARNING = 0x4000;
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SHGetFileInfo(string pszPath, uint attr, ref SHFILEINFO psfi, uint cb, uint flags);
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        public static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr h);
@@ -326,7 +90,8 @@ namespace EspacioDisco
         Control lastSource;
         Dictionary<ListView, int[]> baseWidths = new Dictionary<ListView, int[]>();
         HashSet<ListView> userSized = new HashSet<ListView>();   // listas cuyas columnas ha cambiado el usuario
-        bool fitting;
+        // Anchos que ha puesto el programa, para distinguirlos de los que cambia el usuario
+        Dictionary<ListView, int[]> setWidths = new Dictionary<ListView, int[]>();
         ListView insList;        // lista en la que se está marcando con la tecla Insert
         bool selPending;
         float scale = 1f;
@@ -345,7 +110,7 @@ namespace EspacioDisco
         public MainForm(string startPath)
         {
             initialPath = startPath;
-            Text = "Espacio en disco";
+            Text = "DiskTiles";
             Font = new Font("Segoe UI", 9f);
             AutoScaleMode = AutoScaleMode.None;
             using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
@@ -403,18 +168,10 @@ namespace EspacioDisco
             cboPath = new ComboBox();
             cboPath.Dock = DockStyle.Fill;
             cboPath.DropDownStyle = ComboBoxStyle.DropDown;
-            foreach (DriveInfo d in DriveInfo.GetDrives())
-            {
-                try
-                {
-                    if (d.IsReady && (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable))
-                        cboPath.Items.Add(d.Name);
-                }
-                catch { }
-            }
+            foreach (string drive in Platform.UserDrives()) cboPath.Items.Add(drive);
             string userDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             cboPath.Items.Add(userDir);
-            cboPath.Text = !string.IsNullOrEmpty(initialPath) ? initialPath : (cboPath.Items.Count > 0 ? cboPath.Items[0].ToString() : "C:\\");
+            cboPath.Text = !string.IsNullOrEmpty(initialPath) ? initialPath : (cboPath.Items.Count > 0 ? cboPath.Items[0].ToString() : System.IO.Path.GetPathRoot(userDir));
             cboPath.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; StartScan(); } };
             cboPath.SelectedIndexChanged += (s, e) => UpdateDriveLabel(cboPath.Text);
 
@@ -600,8 +357,11 @@ namespace EspacioDisco
                 if (i == 1) h.TextAlign = HorizontalAlignment.Right;
             }
             baseWidths[lv] = widths;
+            setWidths[lv] = lv.Columns.Cast<ColumnHeader>().Select(h => h.Width).ToArray();
             // Las columnas se reparten el ancho de la lista mientras el usuario no cambie ninguna a mano
-            lv.ColumnWidthChanged += (s, e) => { if (!fitting && lv.IsHandleCreated) userSized.Add(lv); };
+            // Windows también lanza este aviso al crear la lista, sin que cambie nada: solo cuenta como
+            // cambio del usuario un ancho distinto del que puso el programa
+            lv.ColumnWidthChanged += (s, e) => { if (lv.Columns[e.ColumnIndex].Width != setWidths[lv][e.ColumnIndex]) userSized.Add(lv); };
             lv.Resize += (s, e) => FitColumns(lv);
             lv.ListViewItemSorter = new ItemComparer();
             lv.ColumnClick += (s, e) =>
@@ -644,7 +404,6 @@ namespace EspacioDisco
             int avail = lv.Width - SystemInformation.VerticalScrollBarWidth - SystemInformation.Border3DSize.Width * 2 - 1;
             int sum = w.Sum();
             if (avail <= 0 || sum <= 0) return;
-            fitting = true;
             try
             {
                 lv.BeginUpdate();
@@ -653,6 +412,7 @@ namespace EspacioDisco
                 {
                     int cw = i == w.Length - 1 ? avail - used : (int)((long)avail * w[i] / sum);
                     cw = Math.Max(S(30), cw);
+                    setWidths[lv][i] = cw;     // antes de cambiarlo: el aviso llega durante la asignación
                     lv.Columns[i].Width = cw;
                     used += cw;
                 }
@@ -660,7 +420,6 @@ namespace EspacioDisco
             finally
             {
                 lv.EndUpdate();
-                fitting = false;
             }
         }
 
@@ -804,7 +563,7 @@ namespace EspacioDisco
             List<ItemInfo> sel = GetSelected(lv);
             if (sel.Count < 2) { lblSel.Text = ""; return; }
             long total = sel.Sum(x => x.IsDir && x.Dir != null ? x.Dir.Size : x.Size);
-            lblSel.Text = string.Format("{0:N0} seleccionados ({1})", sel.Count, FormatSize(total));
+            lblSel.Text = string.Format("{0:N0} seleccionados ({1})", sel.Count, Fmt.Size(total));
         }
 
         void BuildStatus()
@@ -827,7 +586,7 @@ namespace EspacioDisco
         {
             listMenu = new ContextMenuStrip();
             ToolStripMenuItem mOpen = new ToolStripMenuItem("Abrir");
-            ToolStripMenuItem mShow = new ToolStripMenuItem("Mostrar en el Explorador");
+            ToolStripMenuItem mShow = new ToolStripMenuItem(Platform.ShowLabel);
             ToolStripMenuItem mGo = new ToolStripMenuItem("Ir a su carpeta en el árbol");
             ToolStripMenuItem mCopy = new ToolStripMenuItem("Copiar ruta");
             ToolStripMenuItem mDel = new ToolStripMenuItem("Enviar a la papelera");
@@ -850,7 +609,7 @@ namespace EspacioDisco
             lvTop.ContextMenuStrip = listMenu;
 
             treeMenu = new ContextMenuStrip();
-            ToolStripMenuItem tShow = new ToolStripMenuItem("Mostrar en el Explorador");
+            ToolStripMenuItem tShow = new ToolStripMenuItem(Platform.ShowLabel);
             ToolStripMenuItem tCopy = new ToolStripMenuItem("Copiar ruta");
             ToolStripMenuItem tDel = new ToolStripMenuItem("Enviar carpeta a la papelera");
             tDel.ShortcutKeyDisplayString = "Supr";
@@ -881,6 +640,14 @@ namespace EspacioDisco
             int idx;
             if (iconIdx.TryGetValue(key, out idx)) { typeName = typeNames[key]; return idx; }
 
+            if (PathUtil.Unix)
+            {
+                typeName = dir ? "Carpeta" : Fmt.TypeName(key);
+                iconIdx[key] = -1;
+                typeNames[key] = typeName;
+                return -1;
+            }
+
             Native.SHFILEINFO sfi = new Native.SHFILEINFO();
             uint attr = dir ? 0x10u : 0x80u;
             string p = dir ? "carpeta" : "archivo" + key;
@@ -898,8 +665,7 @@ namespace EspacioDisco
                 catch { }
                 Native.DestroyIcon(sfi.hIcon);
             }
-            typeName = !string.IsNullOrEmpty(sfi.szTypeName) ? sfi.szTypeName
-                : (key.Length > 0 ? "Archivo " + key.TrimStart('.').ToUpperInvariant() : "Archivo");
+            typeName = !string.IsNullOrEmpty(sfi.szTypeName) ? sfi.szTypeName : Fmt.TypeName(key);
             iconIdx[key] = idx;
             typeNames[key] = typeName;
             return idx;
@@ -912,15 +678,13 @@ namespace EspacioDisco
         void StartScan()
         {
             if (IsScanning()) return;
-            string path = (cboPath.Text ?? "").Trim().Trim('"');
-            if (path.Length == 2 && path[1] == ':') path += "\\";
-            try { path = System.IO.Path.GetFullPath(path); } catch { }
+            string path = PathUtil.Expand(cboPath.Text);
             if (!Directory.Exists(path))
             {
-                MessageBox.Show(this, "La carpeta «" + path + "» no existe.", "Espacio en disco", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "La carpeta «" + path + "» no existe.", "DiskTiles", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (System.IO.Path.GetPathRoot(path) != path) path = path.TrimEnd('\\');
+            path = PathUtil.TrimDir(path);
             cboPath.Text = path;
             UpdateDriveLabel(path);
 
@@ -961,7 +725,7 @@ namespace EspacioDisco
             string p = scanner.CurrentPath ?? "";
             if (p.Length > 90) p = p.Substring(0, 30) + "…" + p.Substring(p.Length - 55);
             lblStatus.Text = string.Format("Analizando… {0:N0} ficheros ({1}) — {2}",
-                scanner.FilesScanned, FormatSize(scanner.BytesScanned), p);
+                scanner.FilesScanned, Fmt.Size(scanner.BytesScanned), p);
         }
 
         void ScanDone(Scanner sc, DirNode r, string error)
@@ -983,8 +747,8 @@ namespace EspacioDisco
             tree.BeginUpdate();
             tree.Nodes.Add(MakeTreeNode(root));
             tree.EndUpdate();
-            root.TreeNode.Expand();
-            tree.SelectedNode = root.TreeNode;
+            NodeOf(root).Expand();
+            tree.SelectedNode = NodeOf(root);
 
             FillTopList();
             FillExtList();
@@ -992,10 +756,10 @@ namespace EspacioDisco
             double secs = (DateTime.Now - scanStart).TotalSeconds;
             string msg = string.Format("{0} en {1:0} s · {2:N0} ficheros · {3}",
                 sc.Cancel ? "Análisis detenido (resultados parciales)" : "Análisis completado",
-                secs, root.FileCount, FormatSize(root.Size));
+                secs, root.FileCount, Fmt.Size(root.Size));
             if (sc.DeniedCount > 0)
-                msg += string.Format(" · {0:N0} {1} sin acceso (ejecuta como administrador para {2})", sc.DeniedCount,
-                    sc.DeniedCount == 1 ? "carpeta" : "carpetas", sc.DeniedCount == 1 ? "verla" : "verlas");
+                msg += string.Format(" · {0:N0} {1} sin acceso ({2})", sc.DeniedCount,
+                    sc.DeniedCount == 1 ? "carpeta" : "carpetas", Platform.DeniedHint(sc.DeniedCount));
             if (sc.ErrorCount > 0)
                 msg += string.Format(" · {0:N0} {1} con errores de lectura", sc.ErrorCount,
                     sc.ErrorCount == 1 ? "carpeta" : "carpetas");
@@ -1005,11 +769,13 @@ namespace EspacioDisco
 
         // ---------------------------------------------------------- Árbol
 
+        static TreeNode NodeOf(DirNode d) { return (TreeNode)d.View; }
+
         TreeNode MakeTreeNode(DirNode d)
         {
             TreeNode tn = new TreeNode(NodeText(d));
             tn.Tag = d;
-            d.TreeNode = tn;
+            d.View = tn;
             if (d.Children.Count > 0) tn.Nodes.Add(new TreeNode("…"));
             return tn;
         }
@@ -1028,8 +794,8 @@ namespace EspacioDisco
 
         string NodeText(DirNode d)
         {
-            string s = (d.Parent == null ? d.Path : d.Name) + "   " + FormatSize(d.Size);
-            if (d.Parent != null) s += "  (" + Pct(d.Size, d.Parent.Size).ToString("0.0") + " %)";
+            string s = (d.Parent == null ? d.Path : d.Name) + "   " + Fmt.Size(d.Size);
+            if (d.Parent != null) s += "  (" + Fmt.Pct(d.Size, d.Parent.Size).ToString("0.0") + " %)";
             if (d.Denied) s += "  [sin acceso]";
             else if (d.Error != null) s += "  [error de lectura]";
             return s;
@@ -1054,30 +820,12 @@ namespace EspacioDisco
             for (DirNode p = d; p != null; p = p.Parent) chain.Insert(0, p);
             foreach (DirNode p in chain)
             {
-                if (p.TreeNode == null) return;
-                if (p != d) p.TreeNode.Expand();
+                if (p.View == null) return;
+                if (p != d) NodeOf(p).Expand();
             }
-            if (tree.SelectedNode == d.TreeNode) ShowContent(d);
-            else tree.SelectedNode = d.TreeNode;
-            d.TreeNode.EnsureVisible();
-        }
-
-        DirNode FindNode(string path)
-        {
-            if (root == null || path == null) return null;
-            if (SamePath(path, root.Path)) return root;
-            if (!IsUnder(path, root.Path)) return null;
-            string rel = path.Substring(root.Path.TrimEnd('\\').Length).Trim('\\');
-            DirNode n = root;
-            foreach (string part in rel.Split('\\'))
-            {
-                DirNode next = null;
-                foreach (DirNode c in n.Children)
-                    if (string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase)) { next = c; break; }
-                if (next == null) return null;
-                n = next;
-            }
-            return n;
+            if (tree.SelectedNode == NodeOf(d)) ShowContent(d);
+            else tree.SelectedNode = NodeOf(d);
+            NodeOf(d).EnsureVisible();
         }
 
         // ---------------------------------------------------------- Listas
@@ -1086,7 +834,7 @@ namespace EspacioDisco
         {
             ListViewItem it = new ListViewItem(info.Name);
             it.ImageIndex = info.Icon;
-            it.SubItems.Add(FormatSize(info.Size));
+            it.SubItems.Add(Fmt.Size(info.Size));
             it.SubItems.Add("");
             it.SubItems.Add(info.Type);
             if (info.Count > 0) it.SubItems.Add(info.Count.ToString("N0"));
@@ -1096,13 +844,13 @@ namespace EspacioDisco
             return it;
         }
 
-        ItemInfo FileItem(string path, long size, DateTime modified, long pctBase)
+        ItemInfo FileItem(string path, long size, long nominal, DateTime modified, long pctBase)
         {
             ItemInfo i = new ItemInfo();
             i.Path = path;
-            i.Name = System.IO.Path.GetFileName(path);
+            i.Name = Fmt.FileName(System.IO.Path.GetFileName(path), size, nominal);
             i.Size = size;
-            i.Pct = Pct(size, pctBase);
+            i.Pct = Fmt.Pct(size, pctBase);
             i.Modified = modified;
             i.Folder = System.IO.Path.GetDirectoryName(path) ?? "";
             string type;
@@ -1121,7 +869,7 @@ namespace EspacioDisco
                 i.Path = c.Path;
                 i.Name = c.Denied ? c.Name + "  [sin acceso]" : c.Error != null ? c.Name + "  [error de lectura]" : c.Name;
                 i.Size = c.Size;
-                i.Pct = Pct(c.Size, d.Size);
+                i.Pct = Fmt.Pct(c.Size, d.Size);
                 i.IsDir = true;
                 i.Dir = c;
                 i.Type = folderType;
@@ -1132,7 +880,7 @@ namespace EspacioDisco
             // Los ficheros salen de los datos del análisis: no se vuelve a leer el disco y los
             // porcentajes cuadran con los tamaños mostrados
             foreach (FileRec f in d.Files)
-                items.Add(MakeItem(FileItem(System.IO.Path.Combine(d.Path, f.Name), f.Size, f.Modified, d.Size), false));
+                items.Add(MakeItem(FileItem(System.IO.Path.Combine(d.Path, f.Name), f.Size, f.Nominal, f.Modified, d.Size), false));
             if (insList == lvContent) insList = null;
             lvContent.BeginUpdate();
             lvContent.Items.Clear();
@@ -1148,7 +896,7 @@ namespace EspacioDisco
             if (insList == lvTop) insList = null;
             List<ListViewItem> items = new List<ListViewItem>();
             foreach (FileEntry f in scanner.TopFiles)
-                items.Add(MakeItem(FileItem(f.Path, f.Size, f.Modified, root.Size), true));
+                items.Add(MakeItem(FileItem(f.Path, f.Size, f.Nominal, f.Modified, root.Size), true));
             lvTop.BeginUpdate();
             lvTop.Items.Clear();
             lvTop.Items.AddRange(items.ToArray());
@@ -1163,7 +911,7 @@ namespace EspacioDisco
                 ItemInfo i = new ItemInfo();
                 i.Name = s.Ext.Length > 0 ? s.Ext : "(sin extensión)";
                 i.Size = s.Size;
-                i.Pct = Pct(s.Size, root.Size);
+                i.Pct = Fmt.Pct(s.Size, root.Size);
                 i.Count = s.Count;
                 string type;
                 i.Icon = GetIcon(s.Ext, false, out type);
@@ -1213,7 +961,7 @@ namespace EspacioDisco
             if (sel.Count == 0) return;
             ItemInfo i = sel[0];
             if (i.IsDir && i.Dir != null) { SelectInTree(i.Dir); return; }
-            try { Process.Start(new ProcessStartInfo(i.Path) { UseShellExecute = true }); }
+            try { Platform.Open(i.Path); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "No se pudo abrir", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
@@ -1221,7 +969,7 @@ namespace EspacioDisco
         {
             List<ItemInfo> sel = GetSelected(src);
             if (sel.Count == 0) return;
-            try { Process.Start("explorer.exe", "/select,\"" + sel[0].Path + "\""); } catch { }
+            try { Platform.ShowInFileManager(sel[0].Path); } catch { }
         }
 
         void CopyPaths(Control src)
@@ -1236,46 +984,20 @@ namespace EspacioDisco
             List<ItemInfo> sel = GetSelected(lv);
             if (sel.Count == 0) return;
             string target = sel[0].Path;
-            DirNode d = sel[0].IsDir ? sel[0].Dir : FindNode(System.IO.Path.GetDirectoryName(target));
+            DirNode d = sel[0].IsDir ? sel[0].Dir : TreeOps.Find(root, System.IO.Path.GetDirectoryName(target));
             if (d == null) return;
             SelectInTree(d);
             tabs.SelectedTab = tabContent;
             foreach (ListViewItem it in lvContent.Items)
             {
                 ItemInfo info = (ItemInfo)it.Tag;
-                it.Selected = SamePath(info.Path, target);
+                it.Selected = PathUtil.SamePath(info.Path, target);
                 if (it.Selected) it.EnsureVisible();
             }
             lvContent.Focus();
         }
 
         // ---------------------------------------------------------- Borrado (a la papelera)
-
-        static bool IsProtected(string p)
-        {
-            Environment.SpecialFolder[] sys = {
-                Environment.SpecialFolder.Windows,
-                Environment.SpecialFolder.ProgramFiles,
-                Environment.SpecialFolder.ProgramFilesX86,
-                Environment.SpecialFolder.CommonApplicationData,
-                Environment.SpecialFolder.ApplicationData,
-                Environment.SpecialFolder.LocalApplicationData
-            };
-            foreach (Environment.SpecialFolder f in sys)
-            {
-                string r = Environment.GetFolderPath(f);
-                if (string.IsNullOrEmpty(r)) continue;
-                // Protegido si está dentro de una carpeta del sistema o si la contiene
-                if (SamePath(p, r) || IsUnder(p, r) || IsUnder(r, p)) return true;
-            }
-            if (SamePath(p, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))) return true;
-            string root = System.IO.Path.GetPathRoot(p);
-            if (root != null && SamePath(p, root)) return true;
-            string name = (System.IO.Path.GetFileName(p.TrimEnd('\\')) ?? "").ToLowerInvariant();
-            string[] names = { "pagefile.sys", "hiberfil.sys", "swapfile.sys", "dumpstack.log.tmp", "$recycle.bin",
-                               "system volume information", "recovery", "bootmgr", "$windows.~ws", "$winreagent" };
-            return names.Contains(name);
-        }
 
         void DeleteFrom(Control src)
         {
@@ -1290,19 +1012,17 @@ namespace EspacioDisco
                 return;
             }
             // Si se elige una carpeta y también algo de dentro, basta con la carpeta
-            sel = sel.Where(a => !sel.Any(b => b != a && b.IsDir && IsUnder(a.Path, b.Path))).ToList();
+            sel = sel.Where(a => !sel.Any(b => b != a && b.IsDir && PathUtil.IsUnder(a.Path, b.Path))).ToList();
 
             long total = sel.Sum(x => x.IsDir && x.Dir != null ? x.Dir.Size : x.Size);
-            bool risky = sel.Any(x => IsProtected(x.Path));
-            bool removable = false;
-            try { removable = new DriveInfo(System.IO.Path.GetPathRoot(sel[0].Path)).DriveType != DriveType.Fixed; }
-            catch { removable = true; }   // rutas de red (\\servidor\recurso): DriveInfo no las admite y no hay papelera
+            bool risky = sel.Any(x => ProtectedPaths.IsProtected(x.Path));
+            bool removable = Platform.MayLackTrash(sel[0].Path);
 
-            string list = string.Join("\n", sel.Take(12).Select(x => "  • " + x.Path + "  (" + FormatSize(x.IsDir && x.Dir != null ? x.Dir.Size : x.Size) + ")").ToArray());
+            string list = string.Join("\n", sel.Take(12).Select(x => "  • " + x.Path + "  (" + Fmt.Size(x.IsDir && x.Dir != null ? x.Dir.Size : x.Size) + ")").ToArray());
             if (sel.Count > 12) list += "\n  … y " + (sel.Count - 12) + " más";
 
-            string msg = string.Format("¿Enviar a la papelera {0} elemento{1} ({2})?\n\n{3}\n\nPodrás recuperarlos desde la Papelera de reciclaje.",
-                sel.Count, sel.Count == 1 ? "" : "s", FormatSize(total), list);
+            string msg = string.Format("¿Enviar a la papelera {0} elemento{1} ({2})?\n\n{3}\n\nPodrás recuperarlos desde {4}.",
+                sel.Count, sel.Count == 1 ? "" : "s", Fmt.Size(total), list, Platform.TrashFullName);
             if (removable)
                 msg += "\n\nAtención: esta unidad puede no tener papelera; Windows te avisará si el borrado va a ser definitivo.";
             if (MessageBox.Show(this, msg, "Enviar a la papelera", MessageBoxButtons.YesNo,
@@ -1310,20 +1030,13 @@ namespace EspacioDisco
 
             if (risky)
             {
-                string warn = "⚠ ATENCIÓN\n\nAlgunos de los elementos pertenecen a Windows, a programas instalados " +
-                    "o a datos de aplicaciones (AppData / ProgramData).\n\nBorrarlos puede hacer que Windows o algún programa " +
-                    "deje de funcionar correctamente.\n\n¿Seguro que quieres continuar?";
-                if (MessageBox.Show(this, warn, "Elementos del sistema", MessageBoxButtons.YesNo,
+                if (MessageBox.Show(this, Platform.SystemWarning, "Elementos del sistema", MessageBoxButtons.YesNo,
                         MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
 
-            Native.SHFILEOPSTRUCT op = new Native.SHFILEOPSTRUCT();
-            op.hwnd = Handle;
-            op.wFunc = Native.FO_DELETE;
-            op.pFrom = string.Join("\0", sel.Select(x => x.Path).ToArray()) + "\0";
-            op.fFlags = (ushort)(Native.FOF_ALLOWUNDO | Native.FOF_NOCONFIRMATION | Native.FOF_WANTNUKEWARNING);
+            string trashError = null;
             Cursor = Cursors.WaitCursor;
-            try { Native.SHFileOperation(ref op); }
+            try { trashError = Platform.MoveToTrash(sel.Select(x => x.Path).ToList(), Handle); }
             finally { Cursor = Cursors.Default; }
 
             // Se comprueba qué se ha borrado realmente
@@ -1338,7 +1051,7 @@ namespace EspacioDisco
                 done++;
             }
 
-            if (currentDir == null || (currentDir != root && FindNode(currentDir.Path) != currentDir))
+            if (currentDir == null || (currentDir != root && TreeOps.Find(root, currentDir.Path) != currentDir))
                 currentDir = root;
             if (done > 0) scanner.RebuildTop(root);
             RefreshTreeTexts(tree.Nodes);
@@ -1348,8 +1061,9 @@ namespace EspacioDisco
             FillExtList();
 
             string res = string.Format("Se han enviado a la papelera {0} elemento{1} ({2}). Vacía la papelera para liberar el espacio.",
-                done, done == 1 ? "" : "s", FormatSize(freed));
+                done, done == 1 ? "" : "s", Fmt.Size(freed));
             if (failed.Count > 0) res += string.Format(" {0} no se pudieron borrar (en uso, sin permiso o cancelado).", failed.Count);
+            if (failed.Count > 0 && trashError != null) res += " " + trashError;
             lblStatus.Text = res;
             UpdateDriveLabel(root.Path);
         }
@@ -1358,33 +1072,16 @@ namespace EspacioDisco
         {
             if (i.IsDir)
             {
-                DirNode d = i.Dir ?? FindNode(i.Path);
+                DirNode d = i.Dir ?? TreeOps.Find(root, i.Path);
                 if (d == null || d.Parent == null) return;
-                DirNode parent = d.Parent;
-                parent.Children.Remove(d);
-                if (d.TreeNode != null) d.TreeNode.Remove();
-                for (DirNode p = parent; p != null; p = p.Parent) { p.Size -= d.Size; p.FileCount -= d.FileCount; }
-                parent.Children.Sort((a, b) => b.Size.CompareTo(a.Size));
-                // Descontar de la estadística por tipo todos los ficheros que contenía la carpeta
-                Stack<DirNode> pending = new Stack<DirNode>();
-                pending.Push(d);
-                while (pending.Count > 0)
-                {
-                    DirNode n = pending.Pop();
-                    foreach (FileRec f in n.Files) scanner.RemoveExt(f.Name, f.Size);
-                    foreach (DirNode c in n.Children) pending.Push(c);
-                }
+                TreeOps.RemoveDir(d, scanner);
+                TreeNode tn = NodeOf(d);
+                if (tn != null) tn.Remove();
             }
             else
             {
-                DirNode owner = FindNode(System.IO.Path.GetDirectoryName(i.Path));
-                if (owner != null)
-                {
-                    string name = System.IO.Path.GetFileName(i.Path);
-                    owner.Files.RemoveAll(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
-                }
-                for (DirNode p = owner; p != null; p = p.Parent) { p.Size -= i.Size; p.FileCount--; }
-                scanner.RemoveExt(i.Path, i.Size);
+                DirNode owner = TreeOps.Find(root, System.IO.Path.GetDirectoryName(i.Path));
+                TreeOps.RemoveFile(owner, i.Path, i.Size, scanner);
             }
         }
 
@@ -1394,34 +1091,10 @@ namespace EspacioDisco
         {
             try
             {
-                DriveInfo di = new DriveInfo(System.IO.Path.GetPathRoot(path));
-                lblDrive.Text = string.Format("Unidad {0}  {1} libres de {2}", di.Name, FormatSize(di.AvailableFreeSpace), FormatSize(di.TotalSize));
+                DriveInfo di = Platform.DriveFor(path);
+                lblDrive.Text = string.Format("{0} {1}  {2} libres de {3}", Platform.DriveWord, di.Name, Fmt.Size(di.AvailableFreeSpace), Fmt.Size(di.TotalSize));
             }
             catch { lblDrive.Text = ""; }
-        }
-
-        static double Pct(long part, long whole) { return whole <= 0 ? 0 : 100.0 * part / whole; }
-
-        static bool SamePath(string a, string b)
-        {
-            if (a == null || b == null) return false;
-            return string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-        }
-
-        static bool IsUnder(string path, string dir)
-        {
-            if (path == null || dir == null) return false;
-            return path.StartsWith(dir.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
-        }
-
-        public static string FormatSize(long b)
-        {
-            if (b < 1024) return b + " B";
-            string[] u = { "KB", "MB", "GB", "TB" };
-            double v = b;
-            int i = -1;
-            do { v /= 1024; i++; } while (v >= 1024 && i < u.Length - 1);
-            return v.ToString(v < 10 ? "0.00" : v < 100 ? "0.0" : "0") + " " + u[i];
         }
     }
 

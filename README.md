@@ -1,8 +1,30 @@
-# EspacioDisco
+# DiskTiles
 
-Analizador de espacio en disco para Windows, escrito en C# con Windows Forms (.NET Framework 4.x). Todo el código está en un único fichero, `Program.cs`, y no necesita instalar nada: se compila con el compilador de C# que ya incluye Windows.
+Analizador de espacio en disco para Windows, escrito en C# con Windows Forms (.NET Framework 4.x). La interfaz está en `Program.cs` y la lógica que no depende de Windows Forms en `Core.cs` y `Platform.cs`. No necesita instalar nada: se compila con el compilador de C# que ya incluye Windows.
 
 La interfaz está en español.
+
+## Capturas
+
+Versión nueva (Avalonia). En Windows y Linux, analizando una carpeta de ejemplo.
+
+### Windows
+
+![Mapa de rectángulos en Windows](docs/mapa-windows.png)
+
+![Contenido de una carpeta en Windows](docs/contenido-windows.png)
+
+### Linux
+
+![Mapa de rectángulos en Linux](docs/mapa-linux.png)
+
+![Contenido de una carpeta en Linux](docs/contenido-linux.png)
+
+### Mac
+
+![Mapa de rectángulos en Mac](docs/mapa-mac.png)
+
+![Contenido de una carpeta en Mac](docs/contenido-mac.png)
 
 ## Características
 
@@ -19,14 +41,15 @@ La interfaz está en español.
 - **Botón «subir»** (o tecla Retroceso) para ir a la carpeta superior.
 - **Información de la unidad** en la barra de estado (espacio libre y total) y aviso de las carpetas a las que no se ha podido acceder o que han dado errores de lectura.
 - Ignora uniones y enlaces simbólicos para evitar bucles, y cuenta como 0 bytes los ficheros de OneDrive que están solo en la nube.
+- Cuenta lo que ocupa cada fichero en disco, no lo que dice medir: los ficheros dispersos (discos de máquinas virtuales) o comprimidos no se inflan. Si la diferencia pasa de 100 MB, el nombre muestra el tamaño nominal.
 - Compatible con pantallas de alta densidad (DPI).
 
 ## Uso
 
-Ejecuta `EspacioDisco.exe`. También se puede pasar una ruta como argumento para que analice esa carpeta nada más abrir:
+Ejecuta `DiskTiles.exe`. También se puede pasar una ruta como argumento para que analice esa carpeta nada más abrir:
 
 ```powershell
-.\EspacioDisco.exe C:\Users
+.\DiskTiles.exe C:\Users
 ```
 
 Algunas carpetas del sistema solo se pueden leer con permisos de administrador; en ese caso la aplicación las marca como «[sin acceso]» y te lo indica al terminar el análisis.
@@ -39,16 +62,48 @@ Requisitos: Windows con .NET Framework 4.x (viene incluido) y PowerShell. No hac
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-El script usa `csc.exe` de `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` y genera `EspacioDisco.exe` en la misma carpeta. Si existe `disco.ico`, se usa como icono de la aplicación.
+El script usa `csc.exe` de `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` y genera `DiskTiles.exe` en la misma carpeta. Si existe `disco.ico`, se usa como icono de la aplicación.
+
+## Versión para Windows, macOS y Linux
+
+En `avalonia/` hay una segunda interfaz, hecha con Avalonia, que usa la misma lógica (`Core.cs` y `Platform.cs`). Necesita el SDK de .NET 10.
+
+```powershell
+dotnet run --project avalonia -c Release
+```
+
+Para generar una aplicación que no necesite .NET instalado (cambiando `linux-x64` por `win-x64`, `osx-arm64` u `osx-x64`):
+
+```powershell
+dotnet publish avalonia -c Release -r linux-x64 --self-contained
+```
+
+Además tiene una pestaña **Mapa**: la carpeta seleccionada como rectángulos de área proporcional al tamaño, coloreados por clase de fichero. Al hacer clic en un rectángulo, o en una fila de cualquiera de las listas, el árbol de la izquierda se despliega hasta ese fichero y lo marca (en «Por tipo de fichero», hasta el mayor de ese tipo). En el mapa, doble clic para entrar en una carpeta, Retroceso para subir y menú contextual.
+
+Otras diferencias con la versión de Windows Forms: los iconos y los nombres de tipo de fichero son propios (no los de Windows), la barra espaciadora marca igual que Insert y en Mac se envía a la papelera con Cmd+Retroceso.
 
 ## Ficheros
 
 | Fichero | Descripción |
 |---|---|
-| `Program.cs` | Código fuente de la aplicación |
+| `Program.cs` | Interfaz (con los iconos y tipos de Windows) |
+| `Platform.cs` | Papelera, discos, abrir ficheros y textos de cada sistema |
+| `Core.cs` | Modelo, escáner, rutas, carpetas protegidas y cambios en el árbol |
 | `build.ps1` | Script de compilación |
 | `disco.ico` | Icono de la aplicación |
 
 ## Descargar
 
-El ejecutable ya compilado está en la sección [Releases](../../releases) del repositorio.
+Las compilaciones están en la sección [Releases](../../releases) del repositorio. Ninguna necesita instalar nada ni va firmada.
+
+| Fichero | Sistema |
+|---|---|
+| `DiskTiles-windows-x64.zip` | Windows, interfaz nueva (con mapa) |
+| `DiskTiles-clasico.exe` | Windows, versión clásica de Windows Forms |
+| `DiskTiles-linux-x64.tar.gz` | Linux de 64 bits con escritorio |
+| `DiskTiles-mac-AppleSilicon.zip` | Mac con procesador Apple |
+| `DiskTiles-mac-Intel.zip` | Mac con procesador Intel |
+
+- **Windows**: descomprime y ejecuta `DiskTiles.exe`. Si SmartScreen avisa, «Más información» y «Ejecutar de todas formas».
+- **Linux**: `tar xzf DiskTiles-linux-x64.tar.gz` y `./DiskTiles/DiskTiles`.
+- **Mac**: descomprime, y antes de abrirlo por primera vez ejecuta `xattr -cr DiskTiles.app` en la Terminal.

@@ -6,3 +6,10 @@
 # Binarios compilados (se publican en Releases)
 *.exe
 *.pdb
+
+# Proyecto Avalonia
+bin/
+obj/
+
+# Ficheros preparados para la release
+release/
