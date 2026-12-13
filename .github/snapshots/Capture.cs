@@ -12,7 +12,8 @@ namespace EspacioDisco.Ui
     {
         public static string CreateExample()
         {
-            string root = Path.Combine(Path.GetTempPath(), "DiskTiles-ejemplo-" + Guid.NewGuid().ToString("N")[..6]);
+            string temporary = OperatingSystem.IsMacOS() ? "/tmp" : Path.GetTempPath();
+            string root = Path.Combine(temporary, "DiskTiles-ejemplo-" + Guid.NewGuid().ToString("N")[..6]);
             Add(root, "Fotos", "montana.jpg", 4800);
             Add(root, "Fotos", "atardecer.png", 2800);
             Add(root, "Fotos", "panorama.tif", 1900);
@@ -39,6 +40,8 @@ namespace EspacioDisco.Ui
         {
             window.Width = 1200;
             window.Height = 720;
+            var view = (DockPanel)window.Content;
+            view.Background = window.Background;
             window.Closing += (_, _) => Directory.Delete(example, true);
             var tabs = new[] { (Name: "Mapa", File: "mapa"), (Name: "Contenido", File: "contenido") };
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
@@ -57,11 +60,12 @@ namespace EspacioDisco.Ui
                 if (!waitingForLayout)
                 {
                     window.Tabs.SelectedItem = window.Tabs.Items.OfType<TabItem>().Single(item => (string)item.Header == tab.Name);
+                    if (tab.Name == "Contenido")
+                        window.SelectInTree(window.Root.Children.Single(dir => dir.Name == "Proyectos"));
                     waitingForLayout = true;
                     return;
                 }
 
-                var view = (Control)window.Content;
                 if (!window.Tree.IsEffectivelyVisible || view.Bounds.Width <= 0 || view.Bounds.Height <= 0)
                     throw new InvalidOperationException("El árbol o la vista principal no está visible.");
                 Directory.CreateDirectory(output);

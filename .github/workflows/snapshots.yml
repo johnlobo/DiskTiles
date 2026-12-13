@@ -7,6 +7,10 @@ on:
         description: Versión de los paquetes
         required: true
         default: '1.1.0'
+      packages:
+        description: Generar también los paquetes de distribución
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -38,7 +42,7 @@ jobs:
         with:
           python-version: '3.x'
       - name: Compilar y empaquetar Windows
-        if: runner.os == 'Windows'
+        if: inputs.packages && runner.os == 'Windows'
         run: |
           New-Item -ItemType Directory -Path packages
           dotnet publish avalonia -c Release -r win-x64 --self-contained -p:Version=$env:DISKTILES_VERSION -o dist/DiskTiles
@@ -48,13 +52,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item DiskTiles.exe packages/DiskTiles-clasico.exe
       - name: Compilar y empaquetar Linux
-        if: runner.os == 'Linux'
+        if: inputs.packages && runner.os == 'Linux'
         run: |
           mkdir -p packages
           dotnet publish avalonia -c Release -r linux-x64 --self-contained -p:Version="$DISKTILES_VERSION" -o dist/DiskTiles
           tar -czf packages/DiskTiles-linux-x64.tar.gz -C dist DiskTiles
       - name: Compilar y empaquetar macOS
-        if: runner.os == 'macOS'
+        if: inputs.packages && runner.os == 'macOS'
         run: |
           mkdir -p packages
           for target in osx-arm64 osx-x64; do
@@ -71,6 +75,7 @@ jobs:
             ditto -c -k --sequesterRsrc --keepParent "$app" "packages/DiskTiles-mac-$name.zip"
           done
       - uses: actions/upload-artifact@v4
+        if: inputs.packages
         with:
           name: paquetes-${{ matrix.platform }}
           path: packages/*
