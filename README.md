@@ -1,12 +1,10 @@
 # DiskTiles
 
-Analizador de espacio en disco para Windows, escrito en C# con Windows Forms (.NET Framework 4.x). La interfaz está en `Program.cs` y la lógica que no depende de Windows Forms en `Core.cs` y `Platform.cs`. No necesita instalar nada: se compila con el compilador de C# que ya incluye Windows.
-
-La interfaz está en español.
+Analizador de espacio en disco para Windows, macOS y Linux. La interfaz en español está hecha con Avalonia en `avalonia/`. Windows también dispone de una edición clásica en Windows Forms. Ambas comparten la lógica de `Core.cs` y `Platform.cs`.
 
 ## Capturas
 
-Versión nueva (Avalonia). En Windows y Linux, analizando una carpeta de ejemplo.
+Interfaz de Avalonia en los tres sistemas con la misma carpeta de ejemplo.
 
 ### Windows
 
@@ -30,7 +28,7 @@ Versión nueva (Avalonia). En Windows y Linux, analizando una carpeta de ejemplo
 
 - **Análisis de una unidad o carpeta**: elige una unidad (fijas y extraíbles), tu carpeta de usuario o cualquier carpeta con «Examinar…», o escribe la ruta. El análisis se hace en segundo plano, muestra el progreso y se puede detener (los resultados parciales se conservan).
 - **Árbol de carpetas** ordenado por tamaño, con el tamaño de cada carpeta y su porcentaje respecto a la carpeta superior.
-- **Tres pestañas**:
+- **Vistas del análisis** (también disponibles en la edición clásica de Windows):
   - *Contenido de la carpeta*: subcarpetas y ficheros de la carpeta seleccionada, con tamaño, barra de porcentaje, tipo y fecha de modificación.
   - *Ficheros más grandes*: los 500 ficheros más grandes de todo el análisis, con la carpeta en la que están.
   - *Por tipo de fichero*: espacio y número de ficheros por extensión (hasta 300 extensiones).
@@ -78,7 +76,9 @@ Para generar una aplicación que no necesite .NET instalado (cambiando `linux-x6
 dotnet publish avalonia -c Release -r linux-x64 --self-contained
 ```
 
-Además tiene una pestaña **Mapa**: la carpeta seleccionada como rectángulos de área proporcional al tamaño, coloreados por clase de fichero. Al hacer clic en un rectángulo, o en una fila de cualquiera de las listas, el árbol de la izquierda se despliega hasta ese fichero y lo marca (en «Por tipo de fichero», hasta el mayor de ese tipo). En el mapa, doble clic para entrar en una carpeta, Retroceso para subir y menú contextual.
+La interfaz tiene cinco pestañas. **Resumen** ocupa todo el ancho y muestra las cifras del análisis, los elementos más grandes y una vista previa del mapa. **Mapa**, **Contenido**, **Archivos más grandes** y **Tipos** comparten el árbol lateral. Al pulsar un rectángulo o una fila, el árbol despliega su ruta y selecciona el elemento. En **Tipos** selecciona el archivo más grande de la extensión elegida. En el mapa, un doble clic permite entrar en una carpeta y Retroceso permite subir.
+
+**Archivos más grandes** y **Tipos** abarcan todo el análisis. **Contenido** y **Mapa** se centran en la carpeta que estás explorando.
 
 Otras diferencias con la versión de Windows Forms: los iconos y los nombres de tipo de fichero son propios (no los de Windows), la barra espaciadora marca igual que Insert y en Mac se envía a la papelera con Cmd+Retroceso.
 
@@ -94,7 +94,7 @@ Otras diferencias con la versión de Windows Forms: los iconos y los nombres de 
 
 ## Descargar
 
-Las compilaciones están en la sección [Releases](../../releases) del repositorio. Ninguna necesita instalar nada ni va firmada.
+Las compilaciones están en la sección [Releases](../../releases) del repositorio. Las compilaciones son autónomas. Los paquetes de macOS llevan una firma local y se distribuyen sin notarización.
 
 | Fichero | Sistema |
 |---|---|

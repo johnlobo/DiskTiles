@@ -131,14 +131,14 @@ namespace EspacioDisco.Ui
 
         public static readonly IBrush[] Brushes =
         {
-            Brush(230, 57, 70), Brush(131, 56, 236), Brush(255, 133, 0), Brush(255, 204, 0),
-            Brush(34, 176, 80), Brush(0, 188, 212), Brush(0, 116, 217), Brush(140, 160, 195)
+            Brush(50, 93, 112), Brush(90, 104, 151), Brush(103, 176, 170), Brush(0, 92, 93),
+            Brush(134, 184, 159), Brush(0, 112, 106), Brush(46, 109, 136), Brush(122, 176, 181)
         };
 
         // Color del texto sobre cada uno, para que se lea
         public static IBrush TextOn(int kind)
         {
-            return kind == 0 || kind == 1 || kind == 6 ? Avalonia.Media.Brushes.White : Avalonia.Media.Brushes.Black;
+            return kind == 2 || kind == 4 || kind == 7 ? Look.Ink : Avalonia.Media.Brushes.White;
         }
 
         static readonly string[] Lists =
@@ -176,7 +176,9 @@ namespace EspacioDisco.Ui
         static readonly IPen Edge = new Pen(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)), 1);
 
         // Ficheros demasiado pequeños para dibujarlos uno a uno, y carpetas sin subdividir
-        static readonly IBrush Grouped = new SolidColorBrush(Color.FromRgb(200, 212, 232));
+        static readonly IBrush Grouped = new SolidColorBrush(Color.FromRgb(199, 230, 225));
+
+        public bool IsPreview { get; set; }
 
         DirNode root;
         List<Tile> tiles;
@@ -211,18 +213,21 @@ namespace EspacioDisco.Ui
                 IBrush fill = kind >= 0 ? FileKinds.Brushes[kind] : Grouped;
                 IBrush ink = kind >= 0 ? FileKinds.TextOn(kind) : Brushes.Black;
                 context.DrawRectangle(fill, t.Rect.Width > 4 && t.Rect.Height > 4 ? Edge : null, t.Rect);
-                if (t.Rect.Width > 55 && t.Rect.Height > 17)
-                {
-                    var line = new Rect(t.Rect.X + 3, t.Rect.Y + 1, t.Rect.Width - 6, 15);
-                    Text(context, t.Name, line, ink);
-                    if (t.Rect.Height > 32) Text(context, Fmt.Size(t.Size), line.Translate(new Vector(0, 14)), ink);
-                }
+                if (t.Rect.Width < 65 || t.Rect.Height < 24) continue;
+                if (IsPreview && (t.Rect.Width < 105 || t.Rect.Height < 52)) continue;
+                double fontSize = t.Rect.Width > 170 && t.Rect.Height > 78 ? 16 : 12;
+                double inset = fontSize > 12 ? 9 : 5;
+                var line = new Rect(t.Rect.X + inset, t.Rect.Y + inset, t.Rect.Width - inset * 2, fontSize + 4);
+                Text(context, t.Name, line, ink, fontSize, FontWeight.SemiBold);
+                if (t.Rect.Height > line.Height * 2 + inset)
+                    Text(context, Fmt.Size(t.Size), line.Translate(new Vector(0, line.Height)), ink, fontSize, FontWeight.Normal);
             }
         }
 
-        static void Text(DrawingContext context, string text, Rect box, IBrush brush)
+        static void Text(DrawingContext context, string text, Rect box, IBrush brush, double size, FontWeight weight)
         {
-            var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 11, brush)
+            var typeface = new Typeface(Typeface.Default.FontFamily, weight: weight);
+            var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, size, brush)
             {
                 MaxTextWidth = Math.Max(1, box.Width),
                 MaxLineCount = 1,
@@ -239,7 +244,7 @@ namespace EspacioDisco.Ui
 
         static readonly IPen HoverPen = new Pen(Brushes.Black, 2);
         static readonly IPen SelectedOuter = new Pen(Brushes.Black, 4);
-        static readonly IPen SelectedInner = new Pen(Brushes.Yellow, 2);
+        static readonly IPen SelectedInner = new Pen(Brushes.White, 2);
 
         public override void Render(DrawingContext context)
         {
@@ -254,7 +259,7 @@ namespace EspacioDisco.Ui
     {
         public readonly MapSurface Surface = new MapSurface { Focusable = true };
         readonly MapHighlight highlight = new MapHighlight { IsHitTestVisible = false };
-        readonly TextBlock info = new TextBlock { Margin = new Thickness(4, 3), TextTrimming = TextTrimming.PrefixCharacterEllipsis };
+        readonly TextBlock info = new TextBlock { Margin = new Thickness(12, 8), TextTrimming = TextTrimming.PrefixCharacterEllipsis };
         const string Help = "Clic para seleccionar, doble clic para entrar en una carpeta, Retroceso para subir.";
 
         public event Action<DirNode> FolderOpened;
@@ -263,7 +268,7 @@ namespace EspacioDisco.Ui
 
         public TreeMapView()
         {
-            var legend = new WrapPanel { Margin = new Thickness(4, 3) };
+            var legend = new WrapPanel { Margin = new Thickness(12, 9) };
             for (int i = 0; i < FileKinds.Names.Length; i++)
             {
                 var entry = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(0, 0, 12, 0) };
@@ -281,7 +286,9 @@ namespace EspacioDisco.Ui
             DockPanel.SetDock(legend, Dock.Bottom);
             dock.Children.Add(info);
             dock.Children.Add(legend);
-            dock.Children.Add(map);
+            var frame = new Border { Child = map, Margin = new Thickness(8, 0), ClipToBounds = true };
+            frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            dock.Children.Add(frame);
             Content = dock;
             info.Text = Help;
 
@@ -298,7 +305,7 @@ namespace EspacioDisco.Ui
             Surface.Root = dir;
             highlight.Hover = highlight.Selected = null;
             highlight.InvalidateVisual();
-            info.Text = Help;
+            info.Text = dir == null ? "Analiza una carpeta para ver su mapa." : dir.Size == 0 ? "Esta carpeta no tiene espacio representable." : Help;
             SelectionChanged?.Invoke();
         }
 

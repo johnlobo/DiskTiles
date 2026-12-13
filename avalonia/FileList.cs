@@ -119,9 +119,7 @@ namespace EspacioDisco.Ui
     // Iconos propios: los de Windows no existen en los demás sistemas
     class ItemIcon : Control
     {
-        static readonly IBrush FolderBack = new SolidColorBrush(Color.FromRgb(220, 160, 40));
-        static readonly IBrush FolderFront = new SolidColorBrush(Color.FromRgb(250, 205, 90));
-        static readonly IPen FilePen = new Pen(new SolidColorBrush(Color.FromRgb(120, 120, 120)), 1);
+        static readonly IPen Pen = new Pen(Look.AccentBrush, 1.25);
         readonly bool folder;
 
         public ItemIcon(bool folder) { this.folder = folder; Width = 16; Height = 16; }
@@ -130,27 +128,28 @@ namespace EspacioDisco.Ui
         {
             if (folder)
             {
-                context.DrawRectangle(FolderBack, null, new Rect(1, 2, 7, 4), 1, 1);
-                context.DrawRectangle(FolderBack, null, new Rect(1, 4, 14, 10), 1, 1);
-                context.DrawRectangle(FolderFront, null, new Rect(1, 6, 14, 8), 1, 1);
+                context.DrawLine(Pen, new Point(1.5, 6), new Point(1.5, 3));
+                context.DrawLine(Pen, new Point(1.5, 3), new Point(5.5, 3));
+                context.DrawLine(Pen, new Point(5.5, 3), new Point(8, 6));
+                context.DrawRectangle(Look.SoftTeal, Pen, new Rect(1.5, 6, 13, 8), 1, 1);
             }
-            else context.DrawRectangle(Brushes.White, FilePen, new Rect(3.5, 1.5, 9, 13), 1, 1);
+            else context.DrawRectangle(null, Pen, new Rect(3.5, 1.5, 9, 13), 1, 1);
         }
     }
 
     class PercentBar : Control
     {
-        static readonly IBrush Fill = new SolidColorBrush(Color.FromRgb(0, 120, 212));
-        static readonly IBrush Track = new SolidColorBrush(Color.FromRgb(225, 225, 225));
+        static readonly IBrush Fill = Look.AccentBrush;
+        static readonly IBrush Track = Look.SoftTeal;
         readonly double pct;
 
-        public PercentBar(double pct) { this.pct = pct; Height = 12; }
+        public PercentBar(double pct) { this.pct = pct; Height = 8; }
 
         public override void Render(DrawingContext context)
         {
-            context.FillRectangle(Track, new Rect(Bounds.Size));
+            context.DrawRectangle(Track, null, new Rect(Bounds.Size), 4, 4);
             double w = Bounds.Width * Math.Min(100, Math.Max(0, pct)) / 100;
-            if (w > 0) context.FillRectangle(Fill, new Rect(0, 0, w, Bounds.Height));
+            if (w > 0) context.DrawRectangle(Fill, null, new Rect(0, 0, w, Bounds.Height), Math.Min(4, w / 2), 4);
         }
     }
 
@@ -159,7 +158,7 @@ namespace EspacioDisco.Ui
         public ItemInfo Info;
         bool cursor;
 
-        public IBrush CursorBrush { get { return cursor ? Brushes.DimGray : Brushes.Transparent; } }
+        public IBrush CursorBrush { get { return cursor ? Look.AccentBrush : Look.Divider; } }
 
         public bool IsCursor
         {
@@ -178,6 +177,7 @@ namespace EspacioDisco.Ui
     {
         readonly Column[] columns;
         readonly ColumnWidths widths;
+        readonly TextBlock[] headers;
         readonly ListBox list = new ListBox();
         readonly ScrollViewer scroller = new ScrollViewer();
         readonly DockPanel content = new DockPanel();
@@ -197,9 +197,15 @@ namespace EspacioDisco.Ui
             this.columns = columns;
             widths = new ColumnWidths(columns.Select(c => c.BaseWidth).ToArray());
 
+            headers = new TextBlock[columns.Length];
             var header = new ColumnsPanel(widths);
             for (int i = 0; i < columns.Length; i++) header.Children.Add(HeaderCell(i));
-            var headerBorder = new Border { Child = header, BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(0, 0, 0, 1) };
+            UpdateHeaders();
+            var headerBorder = new Border
+            {
+                Child = header, Background = Look.SoftTeal, BorderBrush = Look.Divider,
+                BorderThickness = new Thickness(0, 0, 0, 1)
+            };
             DockPanel.SetDock(headerBorder, Dock.Top);
 
             list.SelectionMode = SelectionMode.Multiple;
@@ -208,6 +214,7 @@ namespace EspacioDisco.Ui
             list.Background = Brushes.White;
             list.ItemTemplate = new FuncDataTemplate<Row>((row, scope) => BuildRow(row), false);
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            list.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
             list.SelectionChanged += (s, e) => SelectionChanged?.Invoke();
             list.DoubleTapped += (s, e) =>
             {
@@ -244,11 +251,13 @@ namespace EspacioDisco.Ui
         Control HeaderCell(int i)
         {
             Column c = columns[i];
+            var caption = headers[i] = Look.Text(c.Title, 13, FontWeight.SemiBold);
+            caption.TextTrimming = TextTrimming.CharacterEllipsis;
             var button = new Button
             {
-                Content = new TextBlock { Text = c.Title, TextTrimming = TextTrimming.CharacterEllipsis },
+                Content = caption,
                 Background = Brushes.Transparent,
-                Padding = new Thickness(6, 3),
+                Padding = new Thickness(8, 6),
                 Focusable = false,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = c.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left
@@ -260,7 +269,7 @@ namespace EspacioDisco.Ui
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Cursor = new Cursor(StandardCursorType.SizeWestEast),
                 Template = new FuncControlTemplate<Thumb>((t, scope) =>
-                    new Border { Background = Brushes.Transparent, BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(0, 0, 1, 0) })
+                    new Border { Background = Brushes.Transparent, BorderBrush = Look.Divider, BorderThickness = new Thickness(0, 0, 1, 0) })
             };
             grip.DragDelta += (s, e) => widths.Resize(i, e.Vector.X);
             var cell = new Panel();
@@ -312,7 +321,7 @@ namespace EspacioDisco.Ui
                 name.Children.Add(label);
                 panel.Children.Add(name);
             }
-            var border = new Border { Child = panel, BorderThickness = new Thickness(1), MinHeight = 22, DataContext = row };
+            var border = new Border { Child = panel, BorderThickness = new Thickness(1), MinHeight = 29, DataContext = row };
             // Sin enlaces por reflexión, que no sobreviven al recorte de la aplicación al publicarla
             PropertyChangedEventHandler moved = (s, e) => border.BorderBrush = row.CursorBrush;
             border.AttachedToVisualTree += (s, e) => { row.PropertyChanged += moved; border.BorderBrush = row.CursorBrush; };
@@ -379,6 +388,7 @@ namespace EspacioDisco.Ui
         {
             if (sortColumn == column) ascending = !ascending;
             else { sortColumn = column; ascending = columns[column].Ascending; }
+            UpdateHeaders();
             var selected = new HashSet<ItemInfo>(Selected);
             Row current = cursor >= 0 && cursor < rows.Count ? rows[cursor] : null;
             var sorted = new List<Row>(rows);
@@ -390,6 +400,12 @@ namespace EspacioDisco.Ui
                 if (selected.Contains(rows[i].Info)) list.Selection.Select(i);
             cursor = current == null ? -1 : rows.IndexOf(current);
             anchor = cursor;
+        }
+
+        void UpdateHeaders()
+        {
+            for (int i = 0; i < columns.Length; i++)
+                headers[i].Text = columns[i].Title + (i == sortColumn ? (ascending ? " ↑" : " ↓") : "");
         }
 
         // ---------------------------------------------------------- Ratón y teclado
@@ -499,7 +515,7 @@ namespace EspacioDisco.Ui
         {
             // Filas compactas, como en la versión de Windows Forms
             var node = new Style(x => x.OfType<TreeViewItem>());
-            node.Setters.Add(new Setter(TreeViewItem.MinHeightProperty, 22.0));
+            node.Setters.Add(new Setter(TreeViewItem.MinHeightProperty, 28.0));
             yield return node;
 
             var item = new Style(x => x.OfType<ListBox>().Descendant().OfType<ListBoxItem>());
@@ -507,6 +523,16 @@ namespace EspacioDisco.Ui
             item.Setters.Add(new Setter(ListBoxItem.MinHeightProperty, 0.0));
             item.Setters.Add(new Setter(InputElement.FocusableProperty, false));
             yield return item;
+
+            var selected = new Style(x => x.OfType<ListBoxItem>().Class(":selected")
+                .Template().OfType<ContentPresenter>());
+            selected.Setters.Add(new Setter(ContentPresenter.BackgroundProperty, Look.Selection));
+            yield return selected;
+
+            var selectedFolder = new Style(x => x.OfType<TreeViewItem>().Class(":selected")
+                .Template().OfType<Border>().Name("PART_LayoutRoot"));
+            selectedFolder.Setters.Add(new Setter(Border.BackgroundProperty, Look.Selection));
+            yield return selectedFolder;
 
             // Filas marcadas con Insert: verde, en lugar del color de la selección normal
             var marked = new Style(x => x.OfType<ListBox>().Class("marking").Descendant().OfType<ListBoxItem>().Class(":selected")

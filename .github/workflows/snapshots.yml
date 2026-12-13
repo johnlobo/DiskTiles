@@ -1,0 +1,97 @@
+name: Compilar y capturar DiskTiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Versión de los paquetes
+        required: true
+        default: '1.1.0'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compilar y capturar en ${{ matrix.platform }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: macos-latest
+            platform: mac
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    env:
+      DISKTILES_VERSION: ${{ inputs.version }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Compilar y empaquetar Windows
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Path packages
+          dotnet publish avalonia -c Release -r win-x64 --self-contained -p:Version=$env:DISKTILES_VERSION -o dist/DiskTiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path dist/DiskTiles/* -DestinationPath packages/DiskTiles-windows-x64.zip
+          ./build.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item DiskTiles.exe packages/DiskTiles-clasico.exe
+      - name: Compilar y empaquetar Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p packages
+          dotnet publish avalonia -c Release -r linux-x64 --self-contained -p:Version="$DISKTILES_VERSION" -o dist/DiskTiles
+          tar -czf packages/DiskTiles-linux-x64.tar.gz -C dist DiskTiles
+      - name: Compilar y empaquetar macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p packages
+          for target in osx-arm64 osx-x64; do
+            app="dist/$target/DiskTiles.app"
+            mkdir -p "$app/Contents/Resources"
+            dotnet publish avalonia -c Release -r "$target" --self-contained -p:Version="$DISKTILES_VERSION" -o "$app/Contents/MacOS"
+            sips -s format icns disco.ico --out "$app/Contents/Resources/disco.icns"
+            cp .github/Info.plist "$app/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $DISKTILES_VERSION" "$app/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $DISKTILES_VERSION" "$app/Contents/Info.plist"
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict "$app"
+            if [[ "$target" == osx-arm64 ]]; then name=AppleSilicon; else name=Intel; fi
+            ditto -c -k --sequesterRsrc --keepParent "$app" "packages/DiskTiles-mac-$name.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquetes-${{ matrix.platform }}
+          path: packages/*
+          if-no-files-found: error
+      - name: Compilar la captura de pruebas
+        run: |
+          python .github/snapshots/prepare.py
+          dotnet build avalonia -c Release
+      - name: Preparar pantalla virtual
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+      - name: Capturar en Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' dotnet avalonia/bin/Release/net10.0/DiskTiles.dll snapshots linux
+      - name: Capturar en macOS o Windows
+        if: runner.os != 'Linux'
+        run: dotnet avalonia/bin/Release/net10.0/DiskTiles.dll snapshots ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshots-${{ matrix.platform }}
+          path: snapshots/*.png
+          if-no-files-found: error

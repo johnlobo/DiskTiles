@@ -46,23 +46,60 @@ namespace EspacioDisco.Ui
 
     static class Look
     {
-        public static readonly Color Accent = Color.FromRgb(0, 103, 192);
+        public static readonly Color Accent = Color.FromRgb(0, 92, 93);
+        public static readonly IBrush AccentBrush = new SolidColorBrush(Accent);
+        public static readonly IBrush Canvas = Rgb(248, 249, 248);
+        public static readonly IBrush Ink = Rgb(23, 38, 41);
+        public static readonly IBrush Divider = Rgb(218, 228, 226);
+        public static readonly IBrush SoftTeal = Rgb(232, 241, 239);
+        public static readonly IBrush Selection = Rgb(204, 231, 228);
 
         static IBrush Rgb(byte r, byte g, byte b) { return new SolidColorBrush(Color.FromRgb(r, g, b)); }
 
-        static readonly IBrush Blue = new SolidColorBrush(Accent);
-        static readonly IBrush Red = Rgb(180, 35, 24);
+        static readonly IBrush Red = Rgb(154, 42, 33);
+
+        public static TextBlock Text(string text, double size, FontWeight weight = FontWeight.Normal)
+        {
+            var label = new TextBlock { Text = text, FontSize = size, FontWeight = weight };
+            label.SetValue(TextBlock.ForegroundProperty, Ink);
+            return label;
+        }
+
+        public static Border Card(Control child)
+        {
+            var card = new Border
+            {
+                Child = child, Background = Brushes.White, BorderBrush = Divider,
+                BorderThickness = new Thickness(1), ClipToBounds = true
+            };
+            card.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
+            return card;
+        }
+
+        public static Button Link(string label, Action action)
+        {
+            var button = new Button { Content = label, Padding = new Thickness(5, 3) };
+            button.Classes.Add("link");
+            button.Click += (s, e) => action();
+            return button;
+        }
 
         public static void Apply(Application app)
         {
-            // Pestañas: cada una con su fondo; la elegida, en azul
-            IBrush idle = Rgb(226, 231, 238), hover = Rgb(208, 220, 236), text = Rgb(35, 45, 60);
+            var driveEditor = new Style(x => x.OfType<ComboBox>().Class("drive-picker").Template()
+                .OfType<TextBox>().Name("PART_EditableTextBox"));
+            driveEditor.Setters.Add(new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+            driveEditor.Setters.Add(new Setter(TextBox.PaddingProperty, new Thickness(10, 0)));
+            app.Styles.Add(driveEditor);
+
+            // Las pestañas comparten una paleta verde petróleo.
+            IBrush idle = Canvas, hover = SoftTeal, text = Ink;
             app.Resources["TabItemHeaderBackgroundUnselected"] = idle;
             app.Resources["TabItemHeaderBackgroundUnselectedPointerOver"] = hover;
             app.Resources["TabItemHeaderBackgroundUnselectedPressed"] = hover;
-            app.Resources["TabItemHeaderBackgroundSelected"] = Blue;
-            app.Resources["TabItemHeaderBackgroundSelectedPointerOver"] = Blue;
-            app.Resources["TabItemHeaderBackgroundSelectedPressed"] = Blue;
+            app.Resources["TabItemHeaderBackgroundSelected"] = AccentBrush;
+            app.Resources["TabItemHeaderBackgroundSelectedPointerOver"] = AccentBrush;
+            app.Resources["TabItemHeaderBackgroundSelectedPressed"] = AccentBrush;
             app.Resources["TabItemHeaderForegroundUnselected"] = text;
             app.Resources["TabItemHeaderForegroundUnselectedPointerOver"] = text;
             app.Resources["TabItemHeaderForegroundUnselectedPressed"] = text;
@@ -77,11 +114,20 @@ namespace EspacioDisco.Ui
             tab.Setters.Add(new Setter(TabItem.MinHeightProperty, 32.0));
             tab.Setters.Add(new Setter(TabItem.PaddingProperty, new Thickness(16, 4)));
             tab.Setters.Add(new Setter(TabItem.MarginProperty, new Thickness(0, 0, 3, 0)));
-            tab.Setters.Add(new Setter(TabItem.CornerRadiusProperty, new CornerRadius(7, 7, 0, 0)));
+            tab.Setters.Add(new Setter(TabItem.CornerRadiusProperty, new CornerRadius(7)));
             app.Styles.Add(tab);
 
-            AddButton(app, "primary", Blue, Rgb(0, 86, 163), Rgb(0, 70, 135), Brushes.White, Rgb(0, 70, 135));
-            AddButton(app, "secondary", Brushes.White, Rgb(232, 240, 250), Rgb(210, 224, 243), text, Rgb(150, 165, 185));
+            app.Resources["SystemAccentColor"] = Accent;
+            app.Resources["SystemControlHighlightAccentBrush"] = AccentBrush;
+
+            var link = new Style(x => x.OfType<Button>().Class("link").Template().OfType<ContentPresenter>());
+            link.Setters.Add(new Setter(ContentPresenter.ForegroundProperty, AccentBrush));
+            link.Setters.Add(new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
+            link.Setters.Add(new Setter(ContentPresenter.BorderThicknessProperty, new Thickness(0)));
+            app.Styles.Add(link);
+
+            AddButton(app, "primary", AccentBrush, Rgb(0, 77, 78), Rgb(0, 62, 63), Brushes.White, AccentBrush);
+            AddButton(app, "secondary", Brushes.White, SoftTeal, Selection, text, Divider);
             AddButton(app, "danger", Brushes.White, Rgb(253, 232, 230), Rgb(249, 208, 204), Red, Red);
         }
 
@@ -93,22 +139,20 @@ namespace EspacioDisco.Ui
             button.Setters.Add(new Setter(Button.FontWeightProperty, FontWeight.SemiBold));
             app.Styles.Add(button);
 
-            app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Template().OfType<ContentPresenter>(), back, fore, edge, true));
-            app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Class(":pointerover").Template().OfType<ContentPresenter>(), over, fore, edge, true));
-            app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Class(":pressed").Template().OfType<ContentPresenter>(), pressed, fore, edge, false));
+            app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Template().OfType<ContentPresenter>(), back, fore, edge));
+            app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Class(":pointerover").Template().OfType<ContentPresenter>(), over, fore, edge));
+            app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Class(":pressed").Template().OfType<ContentPresenter>(), pressed, fore, edge));
             app.Styles.Add(Face(x => x.OfType<Button>().Class(name).Class(":disabled").Template().OfType<ContentPresenter>(),
-                Rgb(236, 238, 241), Rgb(150, 155, 165), Rgb(205, 209, 215), false));
+                Rgb(236, 238, 241), Rgb(150, 155, 165), Rgb(205, 209, 215)));
         }
 
-        // Relieve: borde y una sombra debajo, que desaparece al pulsar
-        static Style Face(Func<Selector, Selector> selector, IBrush back, IBrush fore, IBrush edge, bool raised)
+        static Style Face(Func<Selector, Selector> selector, IBrush back, IBrush fore, IBrush edge)
         {
             var s = new Style(selector);
             s.Setters.Add(new Setter(ContentPresenter.BackgroundProperty, back));
             s.Setters.Add(new Setter(ContentPresenter.ForegroundProperty, fore));
             s.Setters.Add(new Setter(ContentPresenter.BorderBrushProperty, edge));
             s.Setters.Add(new Setter(ContentPresenter.BorderThicknessProperty, new Thickness(1)));
-            s.Setters.Add(new Setter(ContentPresenter.BoxShadowProperty, BoxShadows.Parse(raised ? "0 2 3 0 #40000000" : "0 0 0 0 #00000000")));
             return s;
         }
 

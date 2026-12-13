@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key><string>DiskTiles</string>
+    <key>CFBundleExecutable</key><string>DiskTiles</string>
+    <key>CFBundleIconFile</key><string>disco.icns</string>
+    <key>CFBundleIdentifier</key><string>local.disktiles</string>
+    <key>CFBundleName</key><string>DiskTiles</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>NSAppleEventsUsageDescription</key><string>Para enviar archivos a la papelera con Finder.</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

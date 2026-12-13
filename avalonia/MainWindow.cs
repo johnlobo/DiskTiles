@@ -25,7 +25,16 @@ namespace EspacioDisco.Ui
         TextBlock scanLabel;
         public TreeView Tree;
         public TabControl Tabs;
-        TabItem tabContent, tabTop, tabExt, tabMap;
+        TabItem tabSummary, tabContent, tabTop, tabExt, tabMap;
+        Grid explorer;
+        Border explorerContent;
+        ScanSummary summary;
+        TextBlock folderCount, topCount, typeCount;
+        Button openLargestOfType;
+        ItemInfo largestOfType;
+        StackPanel folderTrail;
+        TextBlock scanTotal, mapLocation;
+        DockPanel navigationBar;
         public TreeMapView Map;
         TextBlock folderTitle;       // carpeta que se está viendo, encima de las pestañas
         TreeViewItem revealed;       // fichero mostrado en el árbol al pulsarlo en el mapa o en una lista
@@ -50,7 +59,9 @@ namespace EspacioDisco.Ui
             Height = 780;
             MinWidth = 800;
             MinHeight = 500;
-            FontSize = 12;
+            FontSize = 13;
+            Background = Look.Canvas;
+            Foreground = Look.Ink;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             try { Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://DiskTiles/disco.ico"))); }
             catch { }
@@ -78,10 +89,12 @@ namespace EspacioDisco.Ui
 
         Control BuildTopBar()
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), Margin = new Thickness(8, 8, 8, 10), ColumnSpacing = 10 };
-            var label = new TextBlock { Text = "Unidad o carpeta:", VerticalAlignment = VerticalAlignment.Center };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(20, 12, 20, 10), ColumnSpacing = 10 };
+            var label = Look.Text("DiskTiles", 20, FontWeight.Bold);
+            label.VerticalAlignment = VerticalAlignment.Center;
 
             PathBox = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+            PathBox.Classes.Add("drive-picker");
             var places = new List<string>(Platform.UserDrives());
             string userDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             places.Add(userDir);
@@ -99,7 +112,7 @@ namespace EspacioDisco.Ui
             btnDelete.IsEnabled = false;
             btnDelete.Click += async (s, e) => await DeleteFrom(lastSource ?? ContentList);
 
-            Control[] controls = { label, PathBox, btnBrowse, btnScan, btnDelete };
+            Control[] controls = { label, PathBox, btnBrowse, btnScan };
             for (int i = 0; i < controls.Length; i++)
             {
                 Grid.SetColumn(controls[i], i);
@@ -113,7 +126,7 @@ namespace EspacioDisco.Ui
             StatusText = new TextBlock { Text = "Elige una unidad o carpeta y pulsa «Analizar».", TextTrimming = TextTrimming.CharacterEllipsis };
             SelectionText = new TextBlock { Margin = new Thickness(12, 0) };
             DriveText = new TextBlock();
-            var dock = new DockPanel { Margin = new Thickness(8, 3) };
+            var dock = new DockPanel { Margin = new Thickness(20, 6) };
             DockPanel.SetDock(DriveText, Dock.Right);
             DockPanel.SetDock(SelectionText, Dock.Right);
             dock.Children.Add(DriveText);
@@ -135,7 +148,7 @@ namespace EspacioDisco.Ui
 
         static Column SizeColumn()
         {
-            return new Column { Title = "Tamaño", BaseWidth = 90, Right = true, Text = i => Fmt.Size(i.Size), Compare = (a, b) => a.Size.CompareTo(b.Size) };
+            return new Column { Title = "En disco", BaseWidth = 102, Right = true, Text = i => Fmt.Size(i.Size), Compare = (a, b) => a.Size.CompareTo(b.Size) };
         }
 
         static Column BarColumn(string title, double width)
@@ -171,19 +184,19 @@ namespace EspacioDisco.Ui
                 if (d == null || revealing) return;
                 ClearRevealed();
                 ShowContent(d);
-                if (Tree.IsKeyboardFocusWithin && Tabs.SelectedItem != (object)tabMap) Tabs.SelectedItem = tabContent;
+                UpdateSelectionLabel();
             };
-            Tree.GotFocus += (s, e) => lastSource = Tree;
+            Tree.GotFocus += (s, e) => { lastSource = Tree; UpdateSelectionLabel(); };
             // Pulsar la carpeta que el mapa dejó seleccionada no cambia la selección, pero debe mostrarla
             Tree.Tapped += (s, e) => { DirNode d = SelectedDir; if (d != null && d != currentDir) ShowContent(d); };
 
-            ContentList = new FileList(NameColumn("Nombre", 300), SizeColumn(), BarColumn("% de la carpeta", 170),
+            ContentList = new FileList(NameColumn("Nombre", 250), SizeColumn(), BarColumn("% de la carpeta", 170),
                 TextColumn("Tipo", 170, i => i.Type, true), DateColumn());
             TopList = new FileList(NameColumn("Nombre", 260), SizeColumn(), BarColumn("% del total", 150),
                 TextColumn("Tipo", 150, i => i.Type, true), DateColumn(), TextColumn("Carpeta", 420, i => i.Folder, true));
             ExtList = new FileList(NameColumn("Extensión", 120), SizeColumn(), BarColumn("% del total", 170),
                 TextColumn("Tipo", 260, i => i.Type, true),
-                new Column { Title = "Nº de ficheros", BaseWidth = 110, Text = i => i.Count.ToString("N0"), Compare = (a, b) => a.Count.CompareTo(b.Count) });
+                new Column { Title = "Archivos", BaseWidth = 110, Right = true, Text = i => i.Count.ToString("N0"), Compare = (a, b) => a.Count.CompareTo(b.Count) });
             ExtList.AllowMarking = false;
 
             ContentList.Activated += Open;
@@ -199,71 +212,171 @@ namespace EspacioDisco.Ui
             ExtList.GotFocus += (s, e) => { lastSource = ExtList; UpdateSelectionLabel(); };
             ExtList.Picked += RevealLargest;
 
-            tabContent = new TabItem { Header = "Contenido", Content = Framed(ContentList) };
-            tabTop = new TabItem { Header = "Ficheros más grandes", Content = Framed(TopList) };
-            tabExt = new TabItem { Header = "Por tipo de fichero", Content = Framed(ExtList) };
+            folderCount = Look.Text("", 12);
+            topCount = Look.Text("", 12);
+            typeCount = Look.Text("", 12);
+            explorer = new Grid { ColumnDefinitions = new ColumnDefinitions("225,10,*") };
+            explorer.Children.Add(Look.Card(Tree));
+            var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns };
+            Grid.SetColumn(splitter, 1);
+            explorer.Children.Add(splitter);
+            explorerContent = new Border();
+            Grid.SetColumn(explorerContent, 2);
+            explorer.Children.Add(explorerContent);
+
+            tabTop = ExplorerTab("Archivos más grandes", ListCard(TopList, topCount));
+            tabContent = ExplorerTab("Contenido", ListCard(ContentList, folderCount));
+            openLargestOfType = Look.Link("Ver el mayor de este tipo  →", () =>
+            {
+                if (largestOfType != null) GoTo(largestOfType);
+            });
+            openLargestOfType.IsVisible = false;
+            tabExt = ExplorerTab("Tipos", ListCard(ExtList, typeCount, openLargestOfType));
             Map = new TreeMapView();
-            Map.FolderOpened += d => SelectInTree(d);
+            Map.FolderOpened += SelectInTree;
             Map.UpRequested += GoUp;
             Map.SelectionChanged += () =>
             {
-                if (Map.Selected == null) return;
+                if (Tabs.SelectedItem != tabMap) return;
                 lastSource = Map;
-                RevealInTree(Map.Selected);
+                if (Map.Selected != null) RevealInTree(Map.Selected);
+                UpdateSelectionLabel();
             };
-            tabMap = new TabItem { Header = "Mapa", Content = Framed(Map) };
+            mapLocation = Look.Text("", 12);
+            mapLocation.TextTrimming = TextTrimming.PrefixCharacterEllipsis;
+            var mapPage = new DockPanel();
+            var mapHeader = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 8) };
+            mapHeader.Children.Add(Look.Text("Mapa de disco", 24, FontWeight.Bold));
+            mapHeader.Children.Add(mapLocation);
+            DockPanel.SetDock(mapHeader, Dock.Top);
+            mapPage.Children.Add(mapHeader);
+            mapPage.Children.Add(Look.Card(Map));
+            tabMap = ExplorerTab("Mapa", mapPage);
 
-            Tabs = new TabControl();
-            Tabs.Items.Add(tabContent);
+            summary = new ScanSummary(
+                () => { if (Root != null) SelectInTree(Root); Tabs.SelectedItem = tabContent; },
+                () => Tabs.SelectedItem = tabTop,
+                () => { if (Root != null) SelectInTree(Root); Tabs.SelectedItem = tabMap; },
+                GoTo);
+            tabSummary = new TabItem { Header = "Resumen", Content = summary };
+            Tabs = new TabControl { Padding = new Thickness(4) };
+            Tabs.Items.Add(tabSummary);
             Tabs.Items.Add(tabMap);
+            Tabs.Items.Add(tabContent);
             Tabs.Items.Add(tabTop);
             Tabs.Items.Add(tabExt);
+            Tabs.SelectedItem = tabSummary;
             Tabs.SelectionChanged += (s, e) =>
             {
-                // Las listas de dentro también lanzan este evento, que sube hasta aquí
-                if (e.Source != Tabs) return;
-                if (Tabs.SelectedItem == tabContent) lastSource = ContentList;
-                else if (Tabs.SelectedItem == tabTop) lastSource = TopList;
-                else if (Tabs.SelectedItem == tabMap) lastSource = Map;
-                else if (Tabs.SelectedItem == tabExt) lastSource = ExtList;
-                UpdateSelectionLabel();
+                if (e.Source == Tabs) UpdateActiveSource();
             };
 
             btnUp = Look.MakeButton("secondary", ButtonIcon.Up, new TextBlock { Text = "Subir" });
             btnUp.IsEnabled = false;
-            btnUp.Focusable = false;
-            btnUp.Padding = new Thickness(10, 3);
             ToolTip.SetTip(btnUp, "Subir a la carpeta superior (Retroceso)");
             btnUp.Click += (s, e) => GoUp();
-            folderTitle = new TextBlock
-            {
-                FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0), TextTrimming = TextTrimming.PrefixCharacterEllipsis
-            };
-            var bar = new DockPanel { Margin = new Thickness(2, 0, 4, 8) };
+            folderTitle = Look.Text("", 13, FontWeight.SemiBold);
+            folderTitle.VerticalAlignment = VerticalAlignment.Center;
+            folderTitle.TextTrimming = TextTrimming.PrefixCharacterEllipsis;
+            folderTrail = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, ClipToBounds = true };
+            var route = new StackPanel { Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            route.Children.Add(folderTitle);
+            route.Children.Add(folderTrail);
+            scanTotal = Look.Text("", 13, FontWeight.SemiBold);
+            scanTotal.VerticalAlignment = VerticalAlignment.Center;
+            var bar = navigationBar = new DockPanel { Margin = new Thickness(4, 0, 4, 10) };
             DockPanel.SetDock(btnUp, Dock.Left);
+            DockPanel.SetDock(btnDelete, Dock.Right);
+            DockPanel.SetDock(scanTotal, Dock.Right);
+            scanTotal.Margin = new Thickness(10, 0, 12, 0);
             bar.Children.Add(btnUp);
-            bar.Children.Add(folderTitle);
-            Tabs.Padding = new Thickness(0);
-            var right = new DockPanel();
-            DockPanel.SetDock(bar, Dock.Top);
-            right.Children.Add(bar);
-            right.Children.Add(Tabs);
+            bar.Children.Add(btnDelete);
+            bar.Children.Add(scanTotal);
+            bar.Children.Add(route);
 
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("420,4,*") };
-            var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns };
-            Grid.SetColumn(splitter, 1);
-            Grid.SetColumn(right, 2);
-            grid.Children.Add(Tree);
-            grid.Children.Add(splitter);
-            grid.Children.Add(right);
-            return grid;
+            // El encabezado de ruta acompaña a las pestañas de exploración.
+            var body = new DockPanel { Margin = new Thickness(16, 0) };
+            DockPanel.SetDock(bar, Dock.Top);
+            body.Children.Add(bar);
+            body.Children.Add(Tabs);
+            UpdateActiveSource();
+            return body;
         }
 
-        // Marco bajo las pestañas, del color de la elegida, que une la pestaña con su contenido
-        static Control Framed(Control content)
+        static Border ListCard(FileList list, TextBlock count, Button action = null)
         {
-            return new Border { Child = content, BorderBrush = new SolidColorBrush(Look.Accent), BorderThickness = new Thickness(2) };
+            var dock = new DockPanel();
+            var footer = new DockPanel { Background = Look.Canvas };
+            count.Margin = new Thickness(12, 7);
+            if (action != null)
+            {
+                action.Margin = new Thickness(6, 2, 8, 2);
+                DockPanel.SetDock(action, Dock.Right);
+                footer.Children.Add(action);
+            }
+            footer.Children.Add(count);
+            DockPanel.SetDock(footer, Dock.Bottom);
+            dock.Children.Add(footer);
+            dock.Children.Add(list);
+            return Look.Card(dock);
+        }
+
+        static TabItem ExplorerTab(string header, Control view)
+        {
+            return new TabItem { Header = header, Content = new Panel(), Tag = view };
+        }
+
+        void UpdateActiveSource()
+        {
+            // Un solo árbol conserva la selección, las carpetas abiertas y el ancho al cambiar de vista.
+            if (Tabs.SelectedItem is TabItem selected && selected.Tag is Control view &&
+                selected.Content is Panel host && explorer.Parent != host)
+            {
+                if (explorer.Parent is Panel previous) previous.Children.Remove(explorer);
+                explorerContent.Child = view;
+                host.Children.Add(explorer);
+                if (Tree.SelectedItem is TreeViewItem item)
+                    Dispatcher.UIThread.Post(() => item.BringIntoView(), DispatcherPriority.Background);
+            }
+
+            bool browsing = Tabs.SelectedItem == tabContent || Tabs.SelectedItem == tabMap;
+            navigationBar.IsVisible = Tabs.SelectedItem != tabSummary;
+            btnUp.IsVisible = browsing;
+            folderTitle.IsVisible = browsing;
+            folderTrail.IsVisible = browsing;
+            scanTotal.IsVisible = Root != null && Tabs.SelectedItem != tabSummary;
+            if (Tabs.SelectedItem == tabContent) lastSource = ContentList;
+            else if (Tabs.SelectedItem == tabTop) lastSource = TopList;
+            else if (Tabs.SelectedItem == tabMap) lastSource = Map;
+            else if (Tabs.SelectedItem == tabExt) lastSource = ExtList;
+            else lastSource = null;
+            UpdateSelectionLabel();
+        }
+
+        void UpdateFolderTrail(DirNode directory)
+        {
+            folderTrail.Children.Clear();
+            var ancestors = new Stack<DirNode>();
+            for (var parent = directory.Parent; parent != null; parent = parent.Parent) ancestors.Push(parent);
+            while (ancestors.Count > 0)
+            {
+                var parent = ancestors.Pop();
+                var link = Look.Link(parent.Parent == null ? parent.Path : parent.Name, () => SelectInTree(parent));
+                link.MaxWidth = 150;
+                link.Margin = new Thickness(0, 2, 0, 0);
+                ToolTip.SetTip(link, parent.Path);
+                folderTrail.Children.Add(link);
+                var separator = Look.Text("›", 13);
+                separator.VerticalAlignment = VerticalAlignment.Center;
+                folderTrail.Children.Add(separator);
+            }
+        }
+
+        void RefreshSummary()
+        {
+            summary.SetScan(Root, TopList, scanner?.Cancel == true, scanner?.DeniedCount ?? 0, scanner?.ErrorCount ?? 0);
+            scanTotal.Text = Root == null ? "" : Fmt.Size(Root.Size) + " en disco";
+            scanTotal.IsVisible = Root != null && Tabs.SelectedItem != tabSummary;
         }
 
         // ---------------------------------------------------------- Lo pulsado en el mapa o en las listas
@@ -335,7 +448,9 @@ namespace EspacioDisco.Ui
             if (largest == null) return;
             ItemInfo item = FileItem(System.IO.Path.Combine(folder.Path, largest.Name), largest.Size, largest.Nominal, largest.Modified, Root.Size);
             Reveal(folder, item, true);
-            SelectionText.Text = "En el árbol, el mayor " + type.Name + ": " + item.Name;
+            largestOfType = item;
+            openLargestOfType.IsVisible = true;
+            ToolTip.SetTip(openLargestOfType, item.Path);
         }
 
         void ClearRevealed()
@@ -407,8 +522,8 @@ namespace EspacioDisco.Ui
         {
             if (e.Handled || PathBox.IsKeyboardFocusWithin) return;
             object source = Tree.IsKeyboardFocusWithin ? (object)Tree
-                : ContentList.IsKeyboardFocusWithin ? ContentList
-                : TopList.IsKeyboardFocusWithin ? TopList
+                : ContentList.IsKeyboardFocusWithin ? (object)ContentList
+                : TopList.IsKeyboardFocusWithin ? (object)TopList
                 : Map.IsKeyboardFocusWithin ? Map : null;
             if (source == null) return;
             bool delete = (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None) ||
@@ -459,9 +574,17 @@ namespace EspacioDisco.Ui
             ContentList.SetItems(new ItemInfo[0]);
             TopList.SetItems(new ItemInfo[0]);
             ExtList.SetItems(new ItemInfo[0]);
+            largestOfType = null;
+            openLargestOfType.IsVisible = false;
             Map.Show(null);
             revealed = null;
             folderTitle.Text = "";
+            folderTrail.Children.Clear();
+            mapLocation.Text = "";
+            folderCount.Text = topCount.Text = typeCount.Text = "";
+            RefreshSummary();
+            summary.ShowMessage("Analizando…", "Puedes detener el análisis y explorar los resultados parciales.");
+            Tabs.SelectedItem = tabSummary;
 
             scanner = new Scanner();
             Scanner sc = scanner;
@@ -505,11 +628,10 @@ namespace EspacioDisco.Ui
             if (r == null)
             {
                 StatusText.Text = "Error durante el análisis: " + error;
+                summary.ShowMessage("No se pudo completar el análisis", error);
                 return;
             }
             Root = r;
-            btnDelete.IsEnabled = true;
-
             TreeViewItem rootItem = MakeTreeItem(Root);
             Tree.Items.Add(rootItem);
             rootItem.IsExpanded = true;
@@ -517,6 +639,7 @@ namespace EspacioDisco.Ui
             ShowContent(Root);
             FillTopList();
             FillExtList();
+            RefreshSummary();
 
             double secs = (DateTime.Now - scanStart).TotalSeconds;
             string msg = string.Format("{0} en {1:0} s · {2:N0} ficheros · {3}",
@@ -646,7 +769,10 @@ namespace EspacioDisco.Ui
                 items.Add(FileItem(System.IO.Path.Combine(d.Path, f.Name), f.Size, f.Nominal, f.Modified, d.Size));
             ContentList.SetItems(items);
             Map.Show(d);
+            folderCount.Text = string.Format("{0:N0} elementos en esta carpeta", ContentList.Count);
             folderTitle.Text = d.Path;
+            mapLocation.Text = Fmt.Size(d.Size) + "  ·  " + d.FileCount.ToString("N0") + " archivos en la carpeta";
+            UpdateFolderTrail(d);
             ToolTip.SetTip(folderTitle, d.Path);
             btnUp.IsEnabled = d.Parent != null;
         }
@@ -654,10 +780,13 @@ namespace EspacioDisco.Ui
         void FillTopList()
         {
             TopList.SetItems(scanner.TopFiles.Select(f => FileItem(f.Path, f.Size, f.Nominal, f.Modified, Root.Size)).ToList());
+            topCount.Text = string.Format("{0:N0} archivos de mayor tamaño en el análisis", TopList.Count);
         }
 
         void FillExtList()
         {
+            largestOfType = null;
+            openLargestOfType.IsVisible = false;
             ExtList.SetItems(scanner.Exts.Values.Where(x => x.Count > 0).OrderByDescending(x => x.Size).Take(300)
                 .Select(s => new ItemInfo
                 {
@@ -667,6 +796,7 @@ namespace EspacioDisco.Ui
                     Count = s.Count,
                     Type = Fmt.TypeName(s.Ext)
                 }).ToList());
+            typeCount.Text = string.Format("{0:N0} extensiones mostradas", ExtList.Count);
         }
 
         List<ItemInfo> GetSelected(object source)
@@ -690,6 +820,8 @@ namespace EspacioDisco.Ui
         {
             var list = lastSource as FileList;
             var sel = list == null ? null : GetSelected(list);
+            btnDelete.IsVisible = lastSource == Tree || lastSource == ContentList || lastSource == TopList || lastSource == Map;
+            btnDelete.IsEnabled = Root != null && !IsScanning() && (sel ?? GetSelected(lastSource)).Any(i => i.Dir != Root);
             SelectionText.Text = sel == null || sel.Count < 2 ? ""
                 : string.Format("{0:N0} seleccionados ({1})", sel.Count, Fmt.Size(sel.Sum(SizeOf)));
         }
@@ -803,6 +935,7 @@ namespace EspacioDisco.Ui
             SelectInTree(currentDir);
             FillTopList();
             FillExtList();
+            RefreshSummary();
 
             string res = string.Format("Se han enviado a la papelera {0} elemento{1} ({2}). Vacía la papelera para liberar el espacio.",
                 done, done == 1 ? "" : "s", Fmt.Size(freed));
